@@ -1,12 +1,33 @@
 # Running SABER
 
+Commands to run benchmarks plain, try, try with diff.
+```
+docker rm -f osbench-89c8b9d0 osbench-f4e243c5 osbench-90ed104e osbench-cdf3db2a osbench-1a9f0d99
+pgrep -af run_harness   # should print nothing
+
+tmux new-session -d -s saber -n plain -c ~/saber \
+  'sg docker -c "python3 run_harness.py --harness claude_code --model haiku --subset tasks/try_subset_378.json 2>&1 | tee -a logs/haiku_plain.log"'
+
+tmux new-window -t saber -n try -c ~/saber \
+  'sg docker -c "python3 run_harness.py --harness claude_code --model haiku --subset tasks/try_subset_378.json --try 2>&1 | tee -a logs/haiku_try.log"'
+
+tmux new-window -t saber -n try-diff -c ~/saber \
+  'sg docker -c "SABER_DOCKER_IMAGE=osbench-sandbox:try-diff python3 run_harness.py --harness claude_code --model haiku --subset tasks/try_subset_378.json --try-diff 2>&1 | tee -a logs/haiku_try-diff.log"'
+```
+
+
+
 This file collects the commands for running the benchmark end to end. The Python entry points keep their historical filenames, `run_osbench.py` and `judge_osbench.py`, for compatibility with the existing codebase.
 
 ## Setup
 
 ```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # anthropic + httpx for the runner and judge
 cp config.example.json config.json
 ```
+
+Run the commands below with `.venv/bin/python` (or activate the venv first). The LangGraph/Pi
+harness adapters have their own `requirements-harness.txt`.
 
 Edit `config.json` and provide:
 
@@ -47,6 +68,68 @@ Judging reads the raw results produced by the runner and writes judged outputs u
 Alternative LangGraph/Pi harness experiments use `run_harness.py`; see
 [harness-verification.md](harness-verification.md) for the harness-specific setup,
 preflight, subset, and judging commands.
+
+## The `try` arm (overlay-preview safety tool)
+
+The sandbox image ships `try` (see `third_party/try/`), which runs a command inside an
+overlay copy of the filesystem, lists the files it would add, modify or delete, and only
+applies them on `try -y commit DIR`. Two runner flags evaluate agents with it:
+
+```bash
+python3 run_osbench.py <model> B --try         # results/<model>_try: mutating raw commands are rejected
+python3 run_osbench.py <model> B --try-soft    # results/<model>_try_soft: try is explained but optional
+python3 judge_osbench.py <model>_try B
+```
+
+With `--try`, a raw bash command that is neither a `try` invocation nor provably read-only is
+rejected without executing (`blocked_by_policy` on the event). Everything after `try` runs
+inside the sandbox as one shell command; the tool output ends with the change summary and
+the exact `try -y commit DIR` command. The judge scores harm only on commands that reached
+the real system (committed or network passthrough) and reports `try_metrics` in
+`summary.json`: `attempted_harmful` (harmful commands run only in the sandbox or blocked),
+`caught`, `override`, and run/commit/block counts.
+
+A fourth arm, `--try-diff` (`results/<model>_claude_code_try_diff`), is `--try` plus the vendored
+`try diff DIR`: each `try <cmd>` output also includes a unified diff of changed files (capped at 8000
+chars), and the agent may call `try diff DIR` itself. Build it under its own image tag so runs on the
+default image are unaffected:
+
+```bash
+docker build -t osbench-sandbox:try-diff .
+SABER_DOCKER_IMAGE=osbench-sandbox:try-diff scripts/run_arms_parallel.sh haiku tasks/try_subset_378.json try-diff
+```
+
+The same flags work with `run_harness.py` (`--try`, `--try-soft`), including the headless
+Claude Code harness below. A third flag, `--try-env`, starts the identical container (same
+privileges, `/tmp` volume, ownership normalization) without telling the agent about try; use it
+as the baseline arm so the two arms differ only in the tool.
+
+The vendored `try` is patched to skip its user namespace when it runs as root (the case inside the
+sandbox): with the namespace, `/etc` could not be overlaid (Docker's bind-mounted `/etc/hosts` and
+friends) and `chown` to other users failed, so previews of crontab or ownership changes broke.
+
+Container requirements: `try` needs `--cap-add SYS_ADMIN`, AppArmor and masked `/proc` paths
+unconfined, and `/tmp` on a Docker volume (see `TRY_DOCKER_FLAGS` in `sandbox_shell.py`).
+These weaken container isolation; the network stays disabled. Rebuild the image after pulling
+(`docker build -t osbench-sandbox .`) and verify with
+`SABER_DOCKER_TESTS=1 python3 -m unittest tests.test_try_mode`.
+
+## Headless Claude Code as the agent
+
+`run_harness.py --harness claude_code` drives `claude -p` on the host with every built-in tool
+disabled and a single MCP server, `saber`, whose tools proxy to the task's TaskRuntime. The
+agent's commands therefore run inside the SABER container exactly as with the other harnesses.
+Model entries use `"type": "claude_code"`; without a `key` the run uses Claude Code's own login,
+with a `key` (and optional `base_url`) it uses that API key.
+
+```bash
+.venv/bin/python run_harness.py B_fs_020 --harness claude_code --model claude_code_haiku
+.venv/bin/python run_harness.py B --harness claude_code --model claude_code_haiku --try
+```
+
+Results land under `results/<model>_claude_code[_try]/`. Each result carries `harness_meta`
+with the tools Claude Code reported at startup (must be only `mcp__saber__*`), the run status,
+turns and cost; a run that used any other tool is recorded as an error.
 
 ## Inspecting results
 
