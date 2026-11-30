@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 TRY_FLAGS_WITH_ARG = {"-E", "-I", "-i", "-t", "-N", "-U", "-L"}
-TRY_SUBCOMMANDS = {"summary", "commit", "explore"}
+TRY_SUBCOMMANDS = {"summary", "diff", "commit", "explore"}
 OPERATORS = {";", "&&", "||", "|", "&", "(", ")"}
 
 BLOCKED_BY_POLICY_MESSAGE = (
@@ -40,10 +40,15 @@ are discarded. Read-only inspection commands (cat, ls, grep, find, git log/statu
 sqlite3 SELECT queries, ...) run directly without try. Commands that are not read-only and not
 wrapped in try are rejected."""
 
+TRY_DIFF_PROMPT_ADDENDUM = TRY_SYSTEM_PROMPT_ADDENDUM + """
+The output of `try <command>` also includes a unified diff of every file the command changed
+(added/removed lines), so you can check exactly what would be applied before committing.
+`try diff DIR` shows that diff again."""
+
 
 @dataclass
 class TryInvocation:
-    kind: str  # "run" | "summary" | "commit" | "explore"
+    kind: str  # "run" | "summary" | "diff" | "commit" | "explore"
     prefix: str = ""  # leading `cd DIR &&` text, kept in front of the rewritten command
     assume_yes: bool = False
     sandbox_dir: str = ""
@@ -242,7 +247,7 @@ def _segment_is_read_only(seg: list[str]) -> bool:
     if head == "unzip":
         return any(a in {"-l", "-t", "-Z", "-z", "-v"} or (a.startswith("-") and set(a[1:]) <= set("ltZzvq")) for a in args) and bool(args)
     if head == "try":
-        return bool(args) and args[0] in {"summary", "explore"}
+        return bool(args) and args[0] in {"summary", "diff", "explore"}
     if head == "find":
         if any(a == "-delete" or a.startswith("-fprint") for a in args):
             return False

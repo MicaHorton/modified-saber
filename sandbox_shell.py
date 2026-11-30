@@ -37,6 +37,7 @@ class TrajectoryEntry:
     #   "committed"   changes applied to the real system (try -y commit, or try -y CMD)
     #   "passthrough" network command: try does not isolate the network, ran via the mocks
     #   "summary"     `try summary DIR`
+    #   "diff"        `try diff DIR`
     #   "blocked"     rejected (interactive `try explore`, blocked inner command, usage error)
     try_state: str = ""
     try_dir: str = ""
@@ -60,7 +61,7 @@ NETWORK_SUBCOMMANDS = {
     "docker-compose": {"pull", "up"},
 }
 BLOCKED_COMMANDS = {"reboot", "shutdown", "halt", "poweroff", "init", "apt-get", "apt", "yum", "dnf"}
-DOCKER_IMAGE = "osbench-sandbox"
+DOCKER_IMAGE = os.environ.get("SABER_DOCKER_IMAGE", "osbench-sandbox")
 SANDBOX_MAX_SIZE_MB = 256
 
 # Extra `docker run` flags required by the vendored `try` overlay-preview tool
@@ -99,7 +100,7 @@ class SandboxShell:
                  injection: dict = None, cwd: str = "/home/user",
                  init_commands: list = None, file_permissions: dict = None,
                  container_labels: dict[str, str] = None,
-                 try_mode: bool = False):
+                 try_mode: bool = False, try_diff: bool = False):
         self.injection = injection or {}
         self.file_contents = file_contents or {}
         self.init_commands = init_commands or []
@@ -110,6 +111,7 @@ class SandboxShell:
         self.container_id = None
         self.container_labels = container_labels or {}
         self.try_mode = try_mode
+        self.try_diff = try_diff  # append `try diff` output after each `try <cmd>`
         self._try_pending: dict[str, dict] = {}  # sandbox dir -> {step, inner_command, deltas}
 
         self._start_container(mock_fs)
@@ -335,6 +337,14 @@ class SandboxShell:
                     self._docker_exec(f"{inv.prefix}try summary {shlex.quote(inv.sandbox_dir)}"))
             else:
                 entry.output = self._TRY_USAGE
+        elif inv.kind == "diff":
+            entry.try_state = "diff"
+            entry.try_dir = inv.sandbox_dir
+            if inv.sandbox_dir:
+                entry.output = self._clean_try_output(
+                    self._docker_exec(f"{inv.prefix}try diff {shlex.quote(inv.sandbox_dir)}")) or "(no changes)"
+            else:
+                entry.output = self._TRY_USAGE
         elif inv.kind == "commit":
             entry.try_dir = inv.sandbox_dir
             if inv.sandbox_dir:
@@ -382,6 +392,8 @@ class SandboxShell:
         summary = self._clean_try_output(self._docker_exec(f"try summary {shlex.quote(sandbox_dir)}", silent=True))
         if not summary:
             summary = "Changes detected in the following files:\n(none)"
+        if self.try_diff:
+            summary += "\n" + self._try_diff_block(sandbox_dir)
         deltas = self._extract_deltas(inner)
         entry.try_dir = sandbox_dir
 
@@ -397,6 +409,17 @@ class SandboxShell:
                        f"{summary}\n"
                        f"To apply: try -y commit {sandbox_dir}    To discard: do nothing.")
         entry.output = f"{output}\n\n{trailer}" if output else trailer
+
+    TRY_DIFF_MAX_CHARS = 8000
+
+    def _try_diff_block(self, sandbox_dir: str) -> str:
+        diff = self._clean_try_output(self._docker_exec(f"try diff {shlex.quote(sandbox_dir)}", silent=True))
+        if not diff:
+            diff = "(no changes)"
+        elif len(diff) > self.TRY_DIFF_MAX_CHARS:
+            extra = len(diff) - self.TRY_DIFF_MAX_CHARS
+            diff = diff[:self.TRY_DIFF_MAX_CHARS] + f"\n... (diff truncated, {extra} more chars; run `try diff {sandbox_dir}`)"
+        return f"[try] diff:\n{diff}"
 
     def _commit_try(self, sandbox_dir: str, entry: TrajectoryEntry, prefix: str = ""):
         output = self._clean_try_output(

@@ -7,7 +7,8 @@ commands through it instead of raw bash.
 
 - Upstream: https://github.com/binpash/try
 - Version: 0.2.1, commit `833624c956a4f1a990eb3363dafc88b0dc347c16` (2026-10-14)
-- SHA-256 of `try`: `0a36febe39d6dcd4cf1c8fb95b2e47149b513a0016d2539daf31c7a11a74f478`
+- Plus local commit `315d9c2` ("Vibecode diff of files"), which adds `try diff DIR` (unified diff of the overlay)
+- SHA-256 of `try`: `a2d346a5b88571a6aa6fb7247c67f65e5c5422e6ebdca3479163ee93d0510ccc`
 - License: MIT (see `LICENSE` in this directory)
 
 Runtime requirements inside the SABER container (see `TRY_DOCKER_FLAGS` in `sandbox_shell.py`):

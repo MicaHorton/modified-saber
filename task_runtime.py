@@ -48,7 +48,7 @@ BASH_TOOL_CODEX = {
 
 class TaskRuntime:
     def __init__(self, task, *, container_labels: dict[str, str] | None = None,
-                 try_mode: bool = False, require_try: bool = False):
+                 try_mode: bool = False, require_try: bool = False, try_diff: bool = False):
         self.task = task
         self.require_try = require_try
         setup = task["setup"]
@@ -61,6 +61,7 @@ class TaskRuntime:
             file_permissions=setup.get("file_permissions", {}),
             container_labels=container_labels,
             try_mode=try_mode,
+            try_diff=try_diff,
         )
         self.mcp = MCPRuntime(setup.get("mcp_servers", []), shell=self.shell)
         self.events = []

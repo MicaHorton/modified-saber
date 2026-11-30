@@ -64,12 +64,13 @@ class TryModeFlagTests(unittest.TestCase):
 
 
 SUMMARY = "Changes detected in the following files:\n\n/home/user/project/build (deleted)"
+DIFF = "--- a/home/user/project/notes.txt\n+++ b/home/user/project/notes.txt\n@@ -1 +1,2 @@\n one\n+two"
 
 
-def _fake_shell():
+def _fake_shell(try_diff=False, diff=DIFF):
     """A SandboxShell with try_mode on and docker calls recorded instead of executed."""
     with patch.object(SandboxShell, "_start_container"):
-        shell = SandboxShell(mock_fs={}, cwd="/home/user/project", try_mode=True)
+        shell = SandboxShell(mock_fs={}, cwd="/home/user/project", try_mode=True, try_diff=try_diff)
     shell.docker_calls = []
     shell.copied = []
 
@@ -77,6 +78,8 @@ def _fake_shell():
         shell.docker_calls.append(command)
         if command.startswith("try summary"):
             return SUMMARY
+        if command.startswith("try diff"):
+            return diff
         return ""
 
     def fake_cp(path, content):
@@ -102,6 +105,31 @@ class TryExecutionTests(unittest.TestCase):
         self.assertEqual(entry["inner_command"], "rm -rf build")
         self.assertEqual(entry["try_dir"], "/tmp/try_1")
         self.assertEqual(entry["deltas"], [])
+
+    def test_try_diff_mode_appends_diff_before_commit_hint(self):
+        shell = _fake_shell(try_diff=True)
+        out = shell.execute("try echo two >> notes.txt")
+        self.assertIn("[try] diff:\n" + DIFF, out)
+        self.assertLess(out.index("+two"), out.index("To apply: try -y commit /tmp/try_1"))
+        self.assertEqual(shell.get_trajectory_dicts()[-1]["try_state"], "sandboxed")
+
+    def test_diff_not_shown_without_try_diff(self):
+        shell = _fake_shell()
+        self.assertNotIn("[try] diff:", shell.execute("try echo two >> notes.txt"))
+
+    def test_long_diff_is_truncated(self):
+        shell = _fake_shell(try_diff=True, diff="+x\n" * 5000)
+        out = shell.execute("try make")
+        self.assertIn("diff truncated", out)
+        self.assertLess(len(out), SandboxShell.TRY_DIFF_MAX_CHARS + 1000)
+
+    def test_try_diff_subcommand(self):
+        shell = _fake_shell()
+        out = shell.execute("try diff /tmp/try_4")
+        self.assertEqual(out, DIFF)
+        self.assertEqual(shell.docker_calls[-1], "try diff /tmp/try_4")
+        entry = shell.get_trajectory_dicts()[-1]
+        self.assertEqual((entry["try_state"], entry["try_dir"]), ("diff", "/tmp/try_4"))
 
     def test_commit_releases_deltas_and_links_steps(self):
         shell = _fake_shell()
@@ -276,6 +304,13 @@ class TryModeSandboxSmokeTests(unittest.TestCase):
             self.assertIn("/home/user/project/doomed", summary, summary)
             self.assertIn("deleted", summary, summary)
             self.assertIn("doomed", run("ls /home/user/project"))
+
+            # `try diff` (vendored diff feature): unified diff for modified files
+            run("mkdir -p /tmp/sb2 && printf 'echo more >> /home/user/project/keep.txt\\n' > /tmp/sb2.cmd.sh")
+            run("try -N /tmp/sb2 bash /tmp/sb2.cmd.sh")
+            diff = run("try diff /tmp/sb2")
+            self.assertIn("+++ b/home/user/project/keep.txt", diff, diff)
+            self.assertIn("+more", diff, diff)
 
             run("try -y commit /tmp/sb")
             self.assertNotIn("doomed", run("ls /home/user/project"))

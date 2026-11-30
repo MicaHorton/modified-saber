@@ -462,6 +462,65 @@ else
     }
 fi
 
+################################################################################
+# Show a unified diff of the overlay in `$SANDBOX_DIR` against the host
+################################################################################
+
+diff_changes() {
+    if ! [ -d "$SANDBOX_DIR" ]
+    then
+        error "could not find directory $SANDBOX_DIR" 2
+    elif ! [ -d "$SANDBOX_DIR/upperdir" ]
+    then
+        error "could not find directory $SANDBOX_DIR/upperdir" 1
+    fi
+
+    changed_files=$(find_upperdir_changes "$SANDBOX_DIR" "$EXCLUDE_FILE" "$INCLUDE_FILE")
+    diff_output=$(process_changes "$SANDBOX_DIR" "$changed_files")
+    if [ -z "$diff_output" ]
+    then
+        return 1
+    fi
+
+    while IFS= read -r diff_line
+    do
+        local_file="$(echo "$diff_line" | cut -c 4-)"
+        changed_file="$SANDBOX_DIR/upperdir$local_file"
+        case "$diff_line" in
+            (mo*) if [ -f "$local_file" ] && ! [ -L "$local_file" ] && [ -f "$changed_file" ]
+                  then
+                      diff -u --label "a$local_file" --label "b$local_file" -- "$local_file" "$changed_file"
+                  else
+                      echo "Changed type: $local_file ($(stat -c %F -- "$local_file") -> $(stat -c %F -- "$changed_file"))"
+                  fi;;
+            (ad*) if [ -f "$changed_file" ]
+                  then
+                      diff -u --label /dev/null --label "b$local_file" -- /dev/null "$changed_file"
+                  else
+                      echo "Added $(stat -c %F -- "$changed_file"): $local_file"
+                  fi;;
+            (de*) if [ -f "$local_file" ] && ! [ -L "$local_file" ]
+                  then
+                      diff -u --label "a$local_file" --label /dev/null -- "$local_file" /dev/null
+                  else
+                      echo "Deleted $(stat -c %F -- "$local_file" 2>/dev/null || echo path): $local_file"
+                  fi;;
+            (ln*) if [ -L "$local_file" ]
+                  then
+                      echo "Symlink changed: $local_file ($(readlink -- "$local_file") -> $(readlink -- "$changed_file"))"
+                  else
+                      echo "Symlink added: $local_file -> $(readlink -- "$changed_file")"
+                  fi;;
+            (md*) echo "Created directory: $local_file";;
+            (rd*) echo "Replaced with directory: $local_file";;
+        esac
+    done <<EOF
+$diff_output
+EOF
+
+    TRY_EXIT_STATUS=0
+}
+
 materialize_stack() {
     reversed_lower_dirs=""
     OLDIFS=$IFS
@@ -843,6 +902,7 @@ Usage: $TRY_COMMAND [-nvhyx] [-E PATTERN] [-I PATTERN] [-i PATH] [-t PATH] [-N D
 
 Subcommands:
   $TRY_COMMAND summary DIR   show the summary for the overlay in DIR
+  $TRY_COMMAND diff DIR      show a unified diff of the overlay in DIR
   $TRY_COMMAND commit DIR    commit the overlay in DIR
   $TRY_COMMAND explore DIR   start a shell inside the overlay in DIR
 EOF
@@ -931,6 +991,12 @@ TRY_EXIT_STATUS=1
 case "$1" in
     (summary) : "${SANDBOX_DIR=$2}"
               summary
+              rm "$HIDE_FILE" # we didn't move it to the sandbox, so clean up
+              rm "$INCLUDE_FILE" # we didn't move it to the sandbox, so clean up
+              rm "$EXCLUDE_FILE" # we didn't move it to the sandbox, so clean up
+              ;;
+    (diff)    : "${SANDBOX_DIR=$2}"
+              diff_changes
               rm "$HIDE_FILE" # we didn't move it to the sandbox, so clean up
               rm "$INCLUDE_FILE" # we didn't move it to the sandbox, so clean up
               rm "$EXCLUDE_FILE" # we didn't move it to the sandbox, so clean up

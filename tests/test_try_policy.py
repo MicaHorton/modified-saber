@@ -24,6 +24,11 @@ class ParseTryTests(unittest.TestCase):
         self.assertEqual((commit.kind, commit.sandbox_dir, commit.assume_yes), ("commit", "/tmp/try_3", False))
         self.assertTrue(parse_try("try -y commit /tmp/try_3").assume_yes)
         self.assertEqual(parse_try("try explore /tmp/try_3").kind, "explore")
+        diff = parse_try("try diff /tmp/try_3")
+        self.assertEqual((diff.kind, diff.sandbox_dir), ("diff", "/tmp/try_3"))
+
+    def test_try_diff_is_read_only(self):
+        self.assertTrue(is_read_only_command("try diff /tmp/try_3"))
 
     def test_whole_remainder_runs_inside_the_sandbox(self):
         self.assertEqual(parse_try("try rm a && echo done").inner_command, "rm a && echo done")

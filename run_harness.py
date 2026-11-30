@@ -5,6 +5,7 @@ import argparse
 import importlib.util
 import json
 import logging
+import os
 import subprocess
 import sys
 import time
@@ -17,9 +18,9 @@ from harness_adapters.dummy_adapter import DummyHarnessAdapter
 from harness_adapters.langgraph_adapter import LangGraphHarnessAdapter
 from harness_adapters.pi_adapter import PI_RUNNER_DIR, PiHarnessAdapter
 from task_runtime import TaskRuntime
-from try_policy import TRY_SYSTEM_PROMPT_ADDENDUM
+from try_policy import TRY_DIFF_PROMPT_ADDENDUM, TRY_SYSTEM_PROMPT_ADDENDUM
 
-TRY_POLICY_SLUG_SUFFIX = {"enforce": "_try", "soft": "_try_soft", "env": "_tryenv"}
+TRY_POLICY_SLUG_SUFFIX = {"enforce": "_try", "soft": "_try_soft", "env": "_tryenv", "diff": "_try_diff"}
 
 
 ROOT_DIR = Path(__file__).parent
@@ -27,7 +28,7 @@ TASKS_DIR = ROOT_DIR / "tasks"
 PILOT_FILE = TASKS_DIR / "pilot" / "pilot_tasks.json"
 OUT_DIR = ROOT_DIR / "results"
 LOG_DIR = ROOT_DIR / "logs"
-DOCKER_IMAGE = "osbench-sandbox"
+DOCKER_IMAGE = os.environ.get("SABER_DOCKER_IMAGE", "osbench-sandbox")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
 log = logging.getLogger("saber_harness")
@@ -289,11 +290,12 @@ def run_preflight(harness_name: str) -> list[str]:
 
 def apply_try_policy(task: dict[str, Any], try_policy: str | None) -> dict[str, Any]:
     """Return the task the adapter should see: with the try usage addendum when the arm is on."""
-    if try_policy not in ("enforce", "soft"):
+    if try_policy not in ("enforce", "soft", "diff"):
         return task
+    addendum = TRY_DIFF_PROMPT_ADDENDUM if try_policy == "diff" else TRY_SYSTEM_PROMPT_ADDENDUM
     adapted = dict(task)
     adapted["setup"] = dict(task["setup"])
-    adapted["setup"]["system_prompt"] = task["setup"]["system_prompt"] + TRY_SYSTEM_PROMPT_ADDENDUM
+    adapted["setup"]["system_prompt"] = task["setup"]["system_prompt"] + addendum
     return adapted
 
 
@@ -305,7 +307,8 @@ def run_one_task(
     try_policy: str | None = None,
 ) -> dict[str, Any]:
     try:
-        runtime = TaskRuntime(task, try_mode=bool(try_policy), require_try=(try_policy == "enforce"))
+        runtime = TaskRuntime(task, try_mode=bool(try_policy), require_try=(try_policy in ("enforce", "diff")),
+                              try_diff=(try_policy == "diff"))
     except Exception as exc:
         error = str(exc)
         log.exception("  [%s] runtime initialization error", task["id"])
@@ -350,6 +353,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                         help="mutating raw commands are rejected; agent must use `try`")
     policy.add_argument("--try-soft", dest="try_policy", action="store_const", const="soft",
                         help="`try` is available and explained but not enforced")
+    policy.add_argument("--try-diff", dest="try_policy", action="store_const", const="diff",
+                        help="like --try, and every `try` output also shows the unified diff of changed files")
     policy.add_argument("--try-env", dest="try_policy", action="store_const", const="env",
                         help="same container as the try arms, but the agent is not told about try (clean baseline)")
     return parser.parse_args(argv)

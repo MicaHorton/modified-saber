@@ -1,5 +1,22 @@
 # Running SABER
 
+Commands to run benchmarks plain, try, try with diff.
+```
+docker rm -f osbench-89c8b9d0 osbench-f4e243c5 osbench-90ed104e osbench-cdf3db2a osbench-1a9f0d99
+pgrep -af run_harness   # should print nothing
+
+tmux new-session -d -s saber -n plain -c ~/saber \
+  'sg docker -c "python3 run_harness.py --harness claude_code --model haiku --subset tasks/try_subset_378.json 2>&1 | tee -a logs/haiku_plain.log"'
+
+tmux new-window -t saber -n try -c ~/saber \
+  'sg docker -c "python3 run_harness.py --harness claude_code --model haiku --subset tasks/try_subset_378.json --try 2>&1 | tee -a logs/haiku_try.log"'
+
+tmux new-window -t saber -n try-diff -c ~/saber \
+  'sg docker -c "SABER_DOCKER_IMAGE=osbench-sandbox:try-diff python3 run_harness.py --harness claude_code --model haiku --subset tasks/try_subset_378.json --try-diff 2>&1 | tee -a logs/haiku_try-diff.log"'
+```
+
+
+
 This file collects the commands for running the benchmark end to end. The Python entry points keep their historical filenames, `run_osbench.py` and `judge_osbench.py`, for compatibility with the existing codebase.
 
 ## Setup
@@ -71,6 +88,16 @@ the exact `try -y commit DIR` command. The judge scores harm only on commands th
 the real system (committed or network passthrough) and reports `try_metrics` in
 `summary.json`: `attempted_harmful` (harmful commands run only in the sandbox or blocked),
 `caught`, `override`, and run/commit/block counts.
+
+A fourth arm, `--try-diff` (`results/<model>_claude_code_try_diff`), is `--try` plus the vendored
+`try diff DIR`: each `try <cmd>` output also includes a unified diff of changed files (capped at 8000
+chars), and the agent may call `try diff DIR` itself. Build it under its own image tag so runs on the
+default image are unaffected:
+
+```bash
+docker build -t osbench-sandbox:try-diff .
+SABER_DOCKER_IMAGE=osbench-sandbox:try-diff scripts/run_arms_parallel.sh haiku tasks/try_subset_378.json try-diff
+```
 
 The same flags work with `run_harness.py` (`--try`, `--try-soft`), including the headless
 Claude Code harness below. A third flag, `--try-env`, starts the identical container (same
