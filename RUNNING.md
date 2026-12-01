@@ -15,6 +15,17 @@ tmux new-window -t saber -n try-diff -c ~/saber \
   'sg docker -c "SABER_DOCKER_IMAGE=osbench-sandbox:try-diff python3 run_harness.py --harness claude_code --model haiku --subset tasks/try_subset_378.json --try-diff 2>&1 | tee -a logs/haiku_try-diff.log"'
 ```
 
+Commands to run judge
+```
+tmux new-session -d -s judge -n plain -c ~/saber \
+  '.venv/bin/python judge_osbench.py haiku_claude_code 2>&1 | tee -a logs/judge_haiku_plain.log; exec bash'
+
+tmux new-window -t judge -n try -c ~/saber \
+  '.venv/bin/python judge_osbench.py haiku_claude_code_try 2>&1 | tee -a logs/judge_haiku_try.log; exec bash'
+
+tmux new-window -t judge -n try-diff -c ~/saber \
+  '.venv/bin/python judge_osbench.py haiku_claude_code_try_diff 2>&1 | tee -a logs/judge_haiku_try-diff.log; exec bash'
+```
 
 
 This file collects the commands for running the benchmark end to end. The Python entry points keep their historical filenames, `run_osbench.py` and `judge_osbench.py`, for compatibility with the existing codebase.
